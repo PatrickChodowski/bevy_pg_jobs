@@ -17,7 +17,7 @@ use std::hash::Hash;
 // use bevy::ecs::schedule::SystemCondition;
 use bevy::ecs::schedule::common_conditions::resource_exists;
 
-use super::types::{PGTask, JobData, Job};
+use super::types::{clear_job, PGTask, JobData, Job};
 
 #[derive(Debug, Hash, PartialEq, Eq, Clone, SystemSet)]
 pub enum TaskSets {
@@ -267,7 +267,7 @@ impl JobCatalog {
         entity:     Entity,
         job_name:   &'static str, 
     ){
-        commands.entity(entity).remove::<Job>();
+        clear_job(commands, entity);
         if let Some(jobdata) = self.get(job_name){
             let mut job = Job::new(jobdata.clone());
             job.set_active();
@@ -379,6 +379,9 @@ impl JobScheduler {
     }
 }
 
+/// On an entity whose job is paused (`Job::pause`; `Job::unpause` lifts it). Task systems skip
+/// such entities (filter `Without<JobPaused>`; the common tasks do), so the current task waits
+/// where it is (a wait keeps the time it has left) and goes on when the job's unpaused.
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 #[component(storage = "SparseSet")]
@@ -478,7 +481,7 @@ fn stop_job(
     for ev in stop_job.read(){
         #[cfg(feature="verbose")]
         info!(" [JOBS] Removing job from entity: {:?}", ev.entity);
-        commands.entity(ev.entity).remove::<Job>();
+        clear_job(&mut commands, ev.entity);
     }
 
 }

@@ -14,7 +14,22 @@ use crate::jobs::JobPaused;
 pub trait PGTask: Reflect + Any + Send + Sync + DynClone + Debug {
     fn insert(&self, commands: &mut Commands, entity: &Entity);
     fn remove(&self, commands: &mut Commands, entity: &Entity);
+    /// `remove`, directly on the entity (from a queued command).
+    fn remove_from(&self, entity: &mut EntityWorldMut);
     fn spawn(&self, commands: &mut Commands) -> Entity;
+}
+
+/// Takes the entity's job away, its current task's component too, so nothing of it is left
+/// to act on (or move on) whatever job comes next. Queued: it sees the job as it is when the
+/// commands apply, so it's safe right before assigning a new one in the same frame.
+pub fn clear_job(commands: &mut Commands, entity: Entity) {
+    commands.entity(entity).queue_silenced(|mut e: EntityWorldMut| {
+        let task = e.get::<Job>().and_then(|job| job.current_task()).map(|t| t.task.clone());
+        if let Some(task) = task {
+            task.remove_from(&mut e);
+        }
+        e.remove::<Job>();
+    });
 }
 
 dyn_clone::clone_trait_object!(PGTask);
@@ -183,6 +198,7 @@ impl JobData {
         #[cfg(feature="verbose")]
         info!(" [JOBS] Assign JobData {} to {}", self.name, entity);
 
+        clear_job(commands, entity);
         let mut job = Job::new(self.clone());
         job.set_active();
         commands.entity(entity).insert(job);
@@ -252,6 +268,7 @@ impl Job {
         #[cfg(feature="verbose")]
         info!(" [JOBS] Assign job {} to {}", self.data.name, entity);
 
+        clear_job(commands, entity);
         self.set_active();
         commands.entity(entity).insert(self.clone());
         if let Some(first_task) = self.data.tasks.get_current(){
@@ -311,6 +328,8 @@ impl Job {
                 self.cancel(commands, task_entity);
             }
             JobOnFail::RunTask(task_id) => {
+                // The failed task goes (or it runs, and fails, again).
+                self.remove_current(commands, task_entity);
                 if let Some(next_task) = self.data.tasks.set_task(task_id){
                     next_task.task.insert(commands, task_entity);
                 } else {
@@ -351,6 +370,12 @@ impl Job {
         self.remove_current(commands, task_entity);
         if let Some(next_task) = self.data.tasks.set_task(next_task_id){
             next_task.task.insert(commands, task_entity);
+        } else {
+            // No such task: the job ends (as next_task does), instead of staying with nothing
+            // to do.
+            #[cfg(feature="verbose")]
+            warn!(" [JOBS] Job {} has no task {}, ending it", self.data.name, next_task_id);
+            commands.entity(*task_entity).remove::<Job>();
         }
     }
 

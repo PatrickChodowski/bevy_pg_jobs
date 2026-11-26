@@ -19,6 +19,10 @@ pub fn derive_pg_task(input: TokenStream) -> TokenStream {
                 commands.entity(*entity).try_remove::<Self>();
             }
 
+            fn remove_from(&self, entity: &mut ::bevy::prelude::EntityWorldMut) {
+                entity.remove::<Self>();
+            }
+
             fn spawn(&self, commands: &mut Commands) -> Entity {
                 let entity = commands.spawn(self.clone()).id();
                 return entity;
